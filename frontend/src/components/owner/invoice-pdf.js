@@ -24,34 +24,77 @@ const PDF_COLORS = {
 };
 
 const LOGO_MAX_SIDE = 400;
+const LOG_TAG = "[PDF logo]";
 
 /**
  * Memuat gambar (URL atau data URL) lalu mengubahnya ke PNG lewat canvas,
  * supaya format apa pun (webp, svg, dll) bisa dipakai jsPDF.
  * Mengembalikan null kalau gagal, jadi PDF tetap jadi tanpa logo.
+ * Setiap tahap dicatat di console dengan awalan "[PDF logo]".
  */
 async function loadPdfImage(src) {
-  if (!src) return null;
+  console.log(`${LOG_TAG} src diterima:`, src);
+  console.log(`${LOG_TAG} tipe src:`, typeof src);
+
+  if (!src) {
+    console.warn(`${LOG_TAG} src kosong, PDF dibuat tanpa logo`);
+    return null;
+  }
 
   let objectUrl = null;
 
   try {
     let url = src;
 
-    if (!src.startsWith("data:")) {
-      const response = await fetch(src);
-      if (!response.ok) return null;
+    if (src.startsWith("data:")) {
+      console.log(`${LOG_TAG} src berupa data URL, fetch dilewati`);
+    } else {
+      // Cache-buster supaya browser tidak memakai response lama tanpa header CORS.
+      const fetchUrl = `${src}${src.includes("?") ? "&" : "?"}pdf=${Date.now()}`;
+      console.log(`${LOG_TAG} fetch ke:`, fetchUrl);
+      console.log(`${LOG_TAG} origin halaman:`, window.location.origin);
 
-      objectUrl = URL.createObjectURL(await response.blob());
+      const response = await fetch(fetchUrl, {
+        mode: "cors",
+        cache: "reload",
+      });
+
+      console.log(`${LOG_TAG} status response:`, response.status);
+      console.log(
+        `${LOG_TAG} access-control-allow-origin:`,
+        response.headers.get("access-control-allow-origin"),
+      );
+      console.log(
+        `${LOG_TAG} content-type:`,
+        response.headers.get("content-type"),
+      );
+
+      if (!response.ok) {
+        console.error(`${LOG_TAG} gagal diambil, status:`, response.status);
+        return null;
+      }
+
+      const blob = await response.blob();
+      console.log(`${LOG_TAG} blob:`, blob.type, `${blob.size} byte`);
+
+      objectUrl = URL.createObjectURL(blob);
       url = objectUrl;
     }
 
     const image = await new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => resolve(img);
-      img.onerror = reject;
+      img.onerror = (event) => {
+        console.error(`${LOG_TAG} elemen <img> gagal memuat gambar`, event);
+        reject(new Error("Gambar tidak bisa didecode"));
+      };
       img.src = url;
     });
+
+    console.log(
+      `${LOG_TAG} gambar ter-load:`,
+      `${image.naturalWidth}x${image.naturalHeight}`,
+    );
 
     const ratio = Math.min(
       1,
@@ -63,8 +106,16 @@ async function loadPdfImage(src) {
     canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio));
     canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
 
-    return { data: canvas.toDataURL("image/png"), format: "PNG" };
-  } catch {
+    const data = canvas.toDataURL("image/png");
+    console.log(
+      `${LOG_TAG} berhasil dikonversi ke PNG:`,
+      `${canvas.width}x${canvas.height}`,
+      data.slice(0, 30),
+    );
+
+    return { data, format: "PNG" };
+  } catch (error) {
+    console.error(`${LOG_TAG} gagal dimuat:`, error);
     return null;
   } finally {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
@@ -125,6 +176,8 @@ function parseTerms(text) {
  * @param {{ logoUrl?: string, ownerName?: string }} options
  */
 export async function downloadInvoicePdf(invoice, { logoUrl = "" } = {}) {
+  console.log(`${LOG_TAG} downloadInvoicePdf dipanggil, logoUrl:`, logoUrl);
+
   const doc = new jsPDF({
     orientation: "portrait",
     unit: "mm",
@@ -148,6 +201,7 @@ export async function downloadInvoicePdf(invoice, { logoUrl = "" } = {}) {
   let y = 0;
 
   const logo = await loadPdfImage(logoUrl);
+  console.log(`${LOG_TAG} hasil akhir:`, logo ? "logo ada" : "null (tanpa logo)");
 
   /* ---------- Helper gambar ---------- */
 
@@ -175,22 +229,6 @@ export async function downloadInvoicePdf(invoice, { logoUrl = "" } = {}) {
     doc.setFont("helvetica", bold ? "bold" : "normal");
     doc.setFontSize(size);
     return doc.splitTextToSize(String(text), maxWidth);
-  }
-
-  /* Gradient horizontal: ungu tua di kiri, ungu terang di kanan. */
-  function gradientRect(x, yy, w, h) {
-    const steps = Math.max(2, Math.ceil(w / 0.8));
-    const stepW = w / steps;
-
-    for (let i = 0; i < steps; i += 1) {
-      const t = i / (steps - 1);
-      doc.setFillColor(
-        Math.round(C.dark[0] + (C.accent[0] - C.dark[0]) * t),
-        Math.round(C.dark[1] + (C.accent[1] - C.dark[1]) * t),
-        Math.round(C.dark[2] + (C.accent[2] - C.dark[2]) * t),
-      );
-      doc.rect(x + i * stepW, yy, stepW + 0.25, h, "F");
-    }
   }
 
   function fitImage(image, x, yy, boxW, boxH) {
@@ -232,14 +270,15 @@ export async function downloadInvoicePdf(invoice, { logoUrl = "" } = {}) {
     return w;
   }
 
-  /* Label bagian: teks ungu terang dengan garis pendek di bawahnya. */
+  /* Label bagian: teks ungu terang kecil. */
   function sectionLabel(text, x, yy) {
     put(text, x, yy, { size: 7, bold: true, color: C.accent });
   }
 
   function newPage() {
     doc.addPage();
-    gradientRect(0, 0, pageWidth, 2.5);
+    doc.setFillColor(...C.accent);
+    doc.rect(0, 0, pageWidth, 2.5, "F");
     y = topStart;
   }
 
@@ -299,7 +338,7 @@ export async function downloadInvoicePdf(invoice, { logoUrl = "" } = {}) {
     (Number(invoice.subtotal) || 0) + productDiscountTotal;
   const showProductDiscount = !isRefund && productDiscountTotal > 0;
 
-  /* ---------- Halaman 1: header band ungu tua ---------- */
+  /* ---------- Halaman 1: header ungu tua dengan strip ungu terang ---------- */
   const logoSize = 16;
   const logoY = 9;
   const storeX = margin + logoSize + 5;
@@ -327,10 +366,13 @@ export async function downloadInvoicePdf(invoice, { logoUrl = "" } = {}) {
   const storeBottom = storeContacts.length > 0 ? contactBaseline : addrBaseline;
 
   const bandH = Math.max(logoY + logoSize + 7, storeBottom + 6, 36);
+  const stripH = 4;
 
   doc.setFillColor(...C.dark);
-  doc.rect(0, 0, pageWidth, bandH, "F");
-  gradientRect(0, bandH, pageWidth, 1.6);
+  doc.rect(0, 0, pageWidth, bandH + 1.6, "F");
+  doc.setFillColor(...C.accent);
+  doc.rect(0, 0, pageWidth, stripH, "F");
+  doc.rect(0, bandH + 1.6 - stripH, pageWidth, stripH, "F");
 
   // Kotak logo putih
   doc.setFillColor(...C.white);
@@ -770,7 +812,7 @@ export async function downloadInvoicePdf(invoice, { logoUrl = "" } = {}) {
     blocks.forEach((block) => {
       let textW = termRight - textX;
 
-      let headingLines = block.title ? wrap(block.title, 8, true, textW) : [];
+      let headingLines = block.title ? wrap(block.title, 8, false, textW) : [];
       const firstLine = block.lines[0]
         ? wrap(block.lines[0].text, 7, false, textW - 3.5)
         : [];
@@ -780,7 +822,7 @@ export async function downloadInvoicePdf(invoice, { logoUrl = "" } = {}) {
       if (y + needed > bottomLimit) {
         termEnsure(needed);
         textW = termRight - textX;
-        headingLines = block.title ? wrap(block.title, 8, true, textW) : [];
+        headingLines = block.title ? wrap(block.title, 8, false, textW) : [];
       }
 
       if (block.number) {
@@ -795,7 +837,7 @@ export async function downloadInvoicePdf(invoice, { logoUrl = "" } = {}) {
       }
 
       if (headingLines.length > 0) {
-        doc.setFont("helvetica", "bold");
+        doc.setFont("helvetica", "normal");
         doc.setFontSize(8);
         doc.setTextColor(...C.text);
         doc.text(headingLines, textX, y);

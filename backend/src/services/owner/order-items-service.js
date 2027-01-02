@@ -36,7 +36,11 @@ const updateOrderItems = async (request) => {
             },
           },
           invoice: {
-            select: { store_discount: true, customer_discount: true },
+            select: {
+              store_discount: true,
+              customer_discount: true,
+              online_markup: true,
+            },
           },
         },
       });
@@ -117,6 +121,7 @@ const updateOrderItems = async (request) => {
         subtotal,
         order.invoice?.store_discount,
         order.invoice?.customer_discount,
+        order.invoice?.online_markup,
       );
 
       const removeIds = [

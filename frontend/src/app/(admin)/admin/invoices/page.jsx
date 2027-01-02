@@ -94,6 +94,25 @@ function formatDate(value) {
   }).format(date);
 }
 
+/* Sama seperti detail invoice: markup online sudah termasuk total, markup kredit belum. */
+function priceInfo(invoice) {
+  const total = Number(invoice.total_amount) || 0;
+  const credit = Number(invoice.credit_markup) || 0;
+  const online = Number(invoice.online_markup) || 0;
+
+  return {
+    label:
+      credit > 0
+        ? "Total harga kredit"
+        : online > 0
+          ? "Total harga online"
+          : "Total harga tunai",
+    shownTotal: total + credit,
+    cashTotal: total - online,
+    hasMarkup: credit > 0 || online > 0,
+  };
+}
+
 /* ------------------------------ Small pieces ------------------------------ */
 
 function Tag({ children, tone = "outline" }) {
@@ -364,112 +383,121 @@ export default function InvoicesPage() {
               isFetching ? "opacity-40" : "opacity-100"
             }`}
           >
-            {invoices.map((invoice) => (
-              <Link
-                key={invoice.id}
-                href={`/admin/invoices/${invoice.id}`}
-                className={`group block min-w-0 rounded-2xl border border-second/30 bg-primary p-4 shadow-xl shadow-second/5 transition-colors hover:border-second4 hover:bg-second4/5 sm:p-8 ${FOCUS_RING}`}
-              >
-                {/* Header card */}
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="min-w-0">
-                    <p className="break-all font-mono text-xs font-semibold text-second/60">
-                      {invoice.no_invoice}
-                    </p>
-                    {invoice.created_at && (
-                      <p className="mt-2 text-xs text-second/60">
-                        {formatDate(invoice.created_at)}
+            {invoices.map((invoice) => {
+              const price = priceInfo(invoice);
+
+              return (
+                <Link
+                  key={invoice.id}
+                  href={`/admin/invoices/${invoice.id}`}
+                  className={`group block min-w-0 rounded-2xl border border-second/30 bg-primary p-4 shadow-xl shadow-second/5 transition-colors hover:border-second4 hover:bg-second4/5 sm:p-8 ${FOCUS_RING}`}
+                >
+                  {/* Header card */}
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0">
+                      <p className="break-all font-mono text-xs font-semibold text-second/60">
+                        {invoice.no_invoice}
                       </p>
-                    )}
+                      {invoice.created_at && (
+                        <p className="mt-2 text-xs text-second/60">
+                          {formatDate(invoice.created_at)}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                      {/* Type invoice */}
+                      {invoice.type === "REFUND" ? (
+                        <Tag tone="failure">Refund</Tag>
+                      ) : (
+                        <Tag tone="success">Penjualan</Tag>
+                      )}
+
+                      {/* Status pembayaran */}
+                      {invoice.payment_status === "PAID" ? (
+                        <Tag tone="strong">Lunas</Tag>
+                      ) : invoice.payment_status === "DP" ? (
+                        <Tag tone="soft">DP</Tag>
+                      ) : (
+                        <Tag tone="outline">Belum dibayar</Tag>
+                      )}
+
+                      {/* Status final */}
+                      {invoice.is_final ? (
+                        <Tag tone="grad">Final</Tag>
+                      ) : (
+                        <Tag tone="pending">Belum final</Tag>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 sm:justify-end">
-                    {/* Type invoice */}
-                    {invoice.type === "REFUND" ? (
-                      <Tag tone="failure">Refund</Tag>
-                    ) : (
-                      <Tag tone="success">Penjualan</Tag>
-                    )}
-
-                    {/* Status pembayaran */}
-                    {invoice.payment_status === "PAID" ? (
-                      <Tag tone="strong">Lunas</Tag>
-                    ) : invoice.payment_status === "DP" ? (
-                      <Tag tone="soft">DP</Tag>
-                    ) : (
-                      <Tag tone="outline">Belum dibayar</Tag>
-                    )}
-
-                    {/* Status final */}
-                    {invoice.is_final ? (
-                      <Tag tone="grad">Final</Tag>
-                    ) : (
-                      <Tag tone="pending">Belum final</Tag>
-                    )}
-                  </div>
-                </div>
-
-                {/* Info grid */}
-                <div className="mt-4 grid grid-cols-1 gap-4 border-t border-second/30 pt-4 sm:grid-cols-2">
-                  <InfoRow icon={FiUser} label="Pelanggan">
-                    {invoice.customer_name || "-"}
-                  </InfoRow>
-
-                  <InfoRow icon={FiPackage} label="Item kamera">
-                    {formatNumber(invoice.item_count)} jenis
-                  </InfoRow>
-
-                  <InfoRow icon={FiCreditCard} label="Pembayaran">
-                    {PAYMENT_LABEL[invoice.payment_status] ?? "Belum dibayar"}
-                    {invoice.payment_method
-                      ? ` · ${invoice.payment_method}`
-                      : ""}
-                  </InfoRow>
-                  {invoice.ship && (
-                    <InfoRow icon={FiTruck} label="Pengiriman">
-                      {invoice.ship}
+                  {/* Info grid */}
+                  <div className="mt-4 grid grid-cols-1 gap-4 border-t border-second/30 pt-4 sm:grid-cols-2">
+                    <InfoRow icon={FiUser} label="Pelanggan">
+                      {invoice.customer_name || "-"}
                     </InfoRow>
+
+                    <InfoRow icon={FiPackage} label="Item kamera">
+                      {formatNumber(invoice.item_count)} jenis
+                    </InfoRow>
+
+                    <InfoRow icon={FiCreditCard} label="Pembayaran">
+                      {PAYMENT_LABEL[invoice.payment_status] ?? "Belum dibayar"}
+                      {invoice.payment_method
+                        ? ` · ${invoice.payment_method}`
+                        : ""}
+                    </InfoRow>
+                    {invoice.ship && (
+                      <InfoRow icon={FiTruck} label="Pengiriman">
+                        {invoice.ship}
+                      </InfoRow>
+                    )}
+                  </div>
+
+                  {/* Ringkasan angka */}
+                  <div className="mt-4 grid grid-cols-1 gap-4 rounded-xl bg-second/10 p-4 sm:grid-cols-2">
+                    <div>
+                      <p className="text-xs text-second/60">
+                        Subtotal sebelum diskon
+                      </p>
+                      <p className="mt-2 text-sm font-semibold tabular-nums text-second">
+                        {formatCurrency(invoice.subtotal)}
+                      </p>
+                    </div>
+
+                    <div className="sm:text-right">
+                      <p className="text-xs text-second/60">{price.label}</p>
+                      <p className="mt-2 text-lg font-bold tabular-nums text-second">
+                        {formatCurrency(price.shownTotal)}
+                      </p>
+                      {price.hasMarkup && (
+                        <p className="mt-2 text-xs tabular-nums text-second/60">
+                          Harga tunai: {formatCurrency(price.cashTotal)}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Diskon */}
+                  {(Number(invoice.store_discount) > 0 ||
+                    Number(invoice.customer_discount) > 0) && (
+                    <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-xs text-second/60">
+                      {Number(invoice.store_discount) > 0 && (
+                        <span className="tabular-nums">
+                          Diskon toko: {formatCurrency(invoice.store_discount)}
+                        </span>
+                      )}
+                      {Number(invoice.customer_discount) > 0 && (
+                        <span className="tabular-nums">
+                          Diskon pelanggan:{" "}
+                          {formatCurrency(invoice.customer_discount)}
+                        </span>
+                      )}
+                    </div>
                   )}
-                </div>
-
-                {/* Ringkasan angka */}
-                <div className="mt-4 grid grid-cols-1 gap-4 rounded-xl bg-second/10 p-4 sm:grid-cols-2">
-                  <div>
-                    <p className="text-xs text-second/60">
-                      Subtotal sebelum diskon
-                    </p>
-                    <p className="mt-2 text-sm font-semibold tabular-nums text-second">
-                      {formatCurrency(invoice.subtotal)}
-                    </p>
-                  </div>
-
-                  <div className="sm:text-right">
-                    <p className="text-xs text-second/60">Total invoice</p>
-                    <p className="mt-2 text-lg font-bold tabular-nums text-second">
-                      {formatCurrency(invoice.total_amount)}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Diskon */}
-                {(Number(invoice.store_discount) > 0 ||
-                  Number(invoice.customer_discount) > 0) && (
-                  <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-xs text-second/60">
-                    {Number(invoice.store_discount) > 0 && (
-                      <span className="tabular-nums">
-                        Diskon toko: {formatCurrency(invoice.store_discount)}
-                      </span>
-                    )}
-                    {Number(invoice.customer_discount) > 0 && (
-                      <span className="tabular-nums">
-                        Diskon pelanggan:{" "}
-                        {formatCurrency(invoice.customer_discount)}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </Link>
-            ))}
+                </Link>
+              );
+            })}
           </div>
         ) : (
           <div className="flex min-h-64 flex-col items-center justify-center rounded-2xl border border-dashed border-second/20 bg-primary px-4 py-16 text-center">

@@ -23,27 +23,36 @@ const RESULT_SELECT = {
   dp_paid_at: true,
 };
 
-// Sisa tagihan untuk penjualan: lunas 0, DP yang SUDAH dibayar mengurangi total,
-// DP yang belum dibayar belum mengurangi apa pun (sisa = total), belum bayar total.
-// Order refund tidak punya sisa tagihan.
+// Harga yang tampil di invoice dan dibayar pelanggan: harga kredit untuk invoice
+// kredit, selain itu total_amount (harga tunai, atau harga online). Dipakai untuk
+// batas dan sisa DP saja; laporan tetap memakai total_amount.
+export const invoicePrice = (order) =>
+  order.credit_markup > 0
+    ? order.total_amount - (order.online_markup ?? 0) + order.credit_markup
+    : order.total_amount;
+
+// Sisa tagihan untuk penjualan: lunas 0, DP yang SUDAH dibayar mengurangi harga
+// invoice, DP yang belum dibayar belum mengurangi apa pun (sisa = harga), belum
+// bayar harga penuh. Order refund tidak punya sisa tagihan.
 export const remainingAmount = (order) => {
   if (order.type !== "SALE") return null;
   if (order.payment_status === "PAID") return 0;
 
   const received = isDpPaid(order) ? order.dp_amount : 0;
 
-  return order.total_amount - received;
+  return invoicePrice(order) - received;
 };
 
-// Total invoice yang diedit tidak boleh jatuh di bawah DP yang sudah diterima:
-// order DP harus tetap punya sisa (total > DP), order lunas minimal sama (total >= DP).
-export const assertTotalCoversDp = (order, total) => {
+// Harga invoice (lihat invoicePrice) yang diedit tidak boleh jatuh di bawah DP yang
+// sudah diterima: order DP harus tetap punya sisa (harga > DP), order lunas
+// minimal sama (harga >= DP).
+export const assertTotalCoversDp = (order, price) => {
   if (order.dp_amount === null || order.dp_amount === undefined) return;
 
   const covered =
     order.payment_status === "DP"
-      ? total > order.dp_amount
-      : total >= order.dp_amount;
+      ? price > order.dp_amount
+      : price >= order.dp_amount;
 
   if (!covered) {
     throw new ResponseError(409, "TOTAL_BELOW_DP", {
@@ -130,10 +139,16 @@ export const setPaymentStatus = async (
       dp_paid_at: true,
       total_amount: true,
       created_at: true,
+      invoice: { select: { credit_markup: true, online_markup: true } },
       order_items: {
         select: { camera_id: true, quantity: true, restocked: true },
       },
     },
+  });
+
+  const price = invoicePrice({
+    total_amount: order.total_amount,
+    ...order.invoice,
   });
 
   const isSale = order.type === "SALE";
@@ -156,13 +171,9 @@ export const setPaymentStatus = async (
       throw new ResponseError(400, "DP_AMOUNT_REQUIRED");
     }
 
-    if (
-      !Number.isInteger(amount) ||
-      amount < 1 ||
-      amount >= order.total_amount
-    ) {
+    if (!Number.isInteger(amount) || amount < 1 || amount >= price) {
       throw new ResponseError(400, "DP_AMOUNT_OUT_OF_RANGE", {
-        total_amount: order.total_amount,
+        total_amount: price,
       });
     }
 

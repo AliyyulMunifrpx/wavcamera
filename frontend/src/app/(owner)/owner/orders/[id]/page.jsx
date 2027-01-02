@@ -527,7 +527,18 @@ function PaymentDialog({ order, mode, isSaving, apiError, onClose, onSubmit }) {
   const needsDate = mode === "pay" || mode === "correct";
   const needsDp = mode === "dp" || mode === "dpcorrect";
   const dpValue = dpDigits === "" ? 0 : Number(dpDigits);
-  const orderTotal = Number(order.total_amount) || 0;
+  // Order kredit: DP dihitung dari total harga kredit, bukan harga tunai.
+  const creditMarkup =
+    Number(order.invoice?.credit_markup ?? order.credit_markup) || 0;
+  const onlineMarkup =
+    Number(order.invoice?.online_markup ?? order.online_markup) || 0;
+  const orderTotal = (Number(order.total_amount) || 0) + creditMarkup;
+  const orderTotalLabel =
+    creditMarkup > 0
+      ? "Total harga kredit"
+      : onlineMarkup > 0
+        ? "Total harga online"
+        : "Total harga tunai";
   const dpUnpaid = order.payment_status === "DP" && order.dp_paid === false;
 
   const titles = {
@@ -722,7 +733,7 @@ function PaymentDialog({ order, mode, isSaving, apiError, onClose, onSubmit }) {
             </div>
 
             <p className="mt-2 text-xs tabular-nums text-second/60">
-              Total order {formatPrice(orderTotal)}
+              {orderTotalLabel} {formatPrice(orderTotal)}
               {dpValue > 0 && dpValue < orderTotal
                 ? dpPaid
                   ? ` · Sisa tagihan ${formatPrice(orderTotal - dpValue)}`
@@ -1239,6 +1250,25 @@ export default function OwnerOrderDetailPage() {
     0,
   );
   const totalAmount = Number(order.total_amount) || 0;
+  // Sama seperti invoice: markup online sudah termasuk total, markup kredit belum.
+  const creditMarkup =
+    Number(invoice?.credit_markup ?? order.credit_markup) || 0;
+  const onlineMarkup =
+    Number(invoice?.online_markup ?? order.online_markup) || 0;
+  const isCredit = creditMarkup > 0;
+  const isOnline = onlineMarkup > 0;
+  const cashTotal = totalAmount - onlineMarkup;
+  const shownTotal = totalAmount + creditMarkup;
+  const totalLabel = isCredit
+    ? "Total harga kredit"
+    : isOnline
+      ? "Total harga online"
+      : "Total harga tunai";
+  const remainingAmount = isCredit
+    ? isDpUnpaid
+      ? shownTotal
+      : Math.max(0, shownTotal - (Number(order.dp_amount) || 0))
+    : order.remaining_amount;
   const margin =
     order.profit !== null && order.profit !== undefined && totalAmount > 0
       ? (order.profit / totalAmount) * 100
@@ -1539,9 +1569,13 @@ export default function OwnerOrderDetailPage() {
         <StatCard
           featured
           icon={FiCreditCard}
-          label="Total order"
-          value={formatPrice(order.total_amount)}
-          hint={`${items.length} jenis · ${formatNumber(totalQuantity)} unit`}
+          label={totalLabel}
+          value={formatPrice(shownTotal)}
+          hint={
+            isCredit || isOnline
+              ? `Harga tunai: ${formatPrice(cashTotal)}`
+              : `${items.length} jenis · ${formatNumber(totalQuantity)} unit`
+          }
         />
         <StatCard
           icon={statusMeta.icon}
@@ -1551,7 +1585,7 @@ export default function OwnerOrderDetailPage() {
             isPaid && order.paid_at
               ? formatDateTime(order.paid_at, false)
               : isDp
-                ? `DP ${formatPrice(order.dp_amount)} ${isDpUnpaid ? "belum dibayar" : "sudah dibayar"}, sisa ${formatPrice(order.remaining_amount)}`
+                ? `DP ${formatPrice(order.dp_amount)} ${isDpUnpaid ? "belum dibayar" : "sudah dibayar"}, sisa ${formatPrice(remainingAmount)}`
                 : "Belum ada pembayaran"
           }
         />
@@ -1630,7 +1664,7 @@ export default function OwnerOrderDetailPage() {
                           scope="col"
                           className="px-4 py-3 text-right font-semibold"
                         >
-                          Laba
+                          Laba Item
                         </th>
                       )}
                     </tr>
@@ -1761,7 +1795,7 @@ export default function OwnerOrderDetailPage() {
                     </dd>
                     {showCapital && (
                       <>
-                        <dt className="text-second/60">Laba</dt>
+                        <dt className="text-second/60">Laba Item</dt>
                         <dd className="text-right font-semibold tabular-nums">
                           <ProfitText
                             value={
@@ -1804,10 +1838,22 @@ export default function OwnerOrderDetailPage() {
                 label="Diskon pelanggan"
                 value={discountText(customerDiscount)}
               />
+              {(isCredit || isOnline) && (
+                <>
+                  <SummaryRow
+                    label="Harga tunai"
+                    value={formatPrice(cashTotal)}
+                  />
+                  <SummaryRow
+                    label={isCredit ? "Selisih kredit" : "Selisih online"}
+                    value={`+ ${formatPrice(isCredit ? creditMarkup : onlineMarkup)}`}
+                  />
+                </>
+              )}
               <div className="flex items-center justify-between gap-4 pt-4">
-                <dt className="font-semibold text-second">Total order</dt>
+                <dt className="font-semibold text-second">{totalLabel}</dt>
                 <dd className="text-2xl font-bold tabular-nums text-second">
-                  {formatPrice(order.total_amount)}
+                  {formatPrice(shownTotal)}
                 </dd>
               </div>
               {!isRefund && order.dp_amount ? (
@@ -1822,7 +1868,7 @@ export default function OwnerOrderDetailPage() {
                   />
                   <SummaryRow
                     label="Sisa tagihan"
-                    value={formatPrice(order.remaining_amount ?? 0)}
+                    value={formatPrice(remainingAmount ?? 0)}
                   />
                 </>
               ) : null}

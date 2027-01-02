@@ -17,7 +17,7 @@ import {
 
 export { blankToNull };
 
-const INVOICE_PREFIX = "WAV";
+const INVOICE_PREFIX = "LX";
 const MAX_ATTEMPTS = 5;
 const MAX_INT = 2147483647;
 const NUMBER_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -68,19 +68,37 @@ export const toMoney = (value) => {
   return amount;
 };
 
-export const calculateTotal = (subtotal, storeDiscount, customerDiscount) => {
+export const calculateTotal = (
+  subtotal,
+  storeDiscount,
+  customerDiscount,
+  onlineMarkup,
+) => {
   if (subtotal > MAX_INT) {
     throw new ResponseError(400, "AMOUNT_TOO_LARGE");
   }
 
-  const total =
+  const discounted =
     subtotal - Number(storeDiscount ?? 0) - Number(customerDiscount ?? 0);
 
-  if (total < 0) {
+  if (discounted < 0) {
     throw new ResponseError(400, "DISCOUNT_EXCEEDS_TOTAL");
   }
 
+  const total = discounted + Number(onlineMarkup ?? 0);
+
+  if (total > MAX_INT) {
+    throw new ResponseError(400, "AMOUNT_TOO_LARGE");
+  }
+
   return total;
+};
+
+// Satu invoice satu tipe harga: tunai (keduanya 0), online, atau kredit.
+export const assertSinglePriceType = (creditMarkup, onlineMarkup) => {
+  if (creditMarkup > 0 && onlineMarkup > 0) {
+    throw new ResponseError(400, "PRICE_TYPE_CONFLICT");
+  }
 };
 
 export const generateInvoiceNumber = () => {
@@ -235,6 +253,10 @@ export const createOrderWithInvoice = async ({
 
   const storeDiscount = toMoney(extras.store_discount);
   const customerDiscount = toMoney(extras.customer_discount);
+  const creditMarkup = toMoney(extras.credit_markup) ?? 0;
+  const onlineMarkup = toMoney(extras.online_markup) ?? 0;
+
+  assertSinglePriceType(creditMarkup, onlineMarkup);
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
@@ -249,6 +271,7 @@ export const createOrderWithInvoice = async ({
             subtotal,
             storeDiscount,
             customerDiscount,
+            onlineMarkup,
           );
           const customerId = await findOrCreateCustomerId(tx, customer);
 
@@ -268,6 +291,8 @@ export const createOrderWithInvoice = async ({
               total_amount: total,
               store_discount: storeDiscount,
               customer_discount: customerDiscount,
+              credit_markup: creditMarkup,
+              online_markup: onlineMarkup,
               is_final: extras.is_final ?? false,
               terms_and_condition: termsSnapshot,
               order: {
@@ -339,6 +364,7 @@ const invoiceItems = (order) =>
 
 export const toInvoiceResponse = ({ order, ...invoice }) => {
   const items = invoiceItems(order);
+  const cashPrice = invoice.total_amount - (invoice.online_markup ?? 0);
 
   return {
     ...invoice,
@@ -352,8 +378,14 @@ export const toInvoiceResponse = ({ order, ...invoice }) => {
     remaining_amount: remainingAmount({
       ...order,
       total_amount: invoice.total_amount,
+      credit_markup: invoice.credit_markup,
+      online_markup: invoice.online_markup,
     }),
     subtotal: items.reduce((sum, item) => sum + item.line_total, 0),
+    cash_price: cashPrice,
+    credit_price:
+      invoice.credit_markup > 0 ? cashPrice + invoice.credit_markup : null,
+    online_price: invoice.online_markup > 0 ? invoice.total_amount : null,
     items,
   };
 };

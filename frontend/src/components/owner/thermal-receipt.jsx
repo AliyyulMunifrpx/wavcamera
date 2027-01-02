@@ -30,6 +30,21 @@ export default function ThermalReceipt({ invoice, paperWidth }) {
   const items = invoice.items ?? [];
   const isFinal = invoice.is_final === true;
   const isRefund = invoice.type === "REFUND";
+  // Sama seperti detail invoice: markup online sudah termasuk total, markup kredit belum.
+  const creditMarkup = isRefund ? 0 : Number(invoice.credit_markup) || 0;
+  const onlineMarkup = isRefund ? 0 : Number(invoice.online_markup) || 0;
+  const isCredit = creditMarkup > 0;
+  const isOnline = onlineMarkup > 0;
+  const invoiceTotal = Number(invoice.total_amount) || 0;
+  const cashTotal = invoiceTotal - onlineMarkup;
+  const totalAmount = invoiceTotal + creditMarkup;
+  const totalLabel = isRefund
+    ? "TOTAL"
+    : isCredit
+      ? "TOTAL HARGA KREDIT"
+      : isOnline
+        ? "TOTAL HARGA ONLINE"
+        : "TOTAL HARGA TUNAI";
   const receiptWidth = paperWidth === "58" ? "48mm" : "70mm";
 
   // Diskon produk total: selisih harga coret dan harga jual × qty.
@@ -223,24 +238,39 @@ export default function ThermalReceipt({ invoice, paperWidth }) {
 
           <div className="flex justify-between gap-2">
             <span>Diskon toko</span>
-            <span>{formatCurrency(invoice.store_discount)}</span>
+            <span>{discountText(invoice.store_discount)}</span>
           </div>
 
           <div className="flex justify-between gap-2">
             <span>Diskon pelanggan</span>
-            <span>{formatCurrency(invoice.customer_discount)}</span>
+            <span>{discountText(invoice.customer_discount)}</span>
           </div>
         </div>
 
         <div className="receipt-divider my-3 border-t border-dashed" />
 
-        <div className="flex items-start justify-between gap-2 font-bold">
-          <span>TOTAL</span>
-          <span className="text-right">
-            {formatCurrency(invoice.total_amount)}
-          </span>
+        <div className="space-y-1.5">
+          {(isCredit || isOnline) && (
+            <>
+              <div className="flex justify-between gap-2 text-xs">
+                <span>Harga tunai</span>
+                <span>{formatCurrency(cashTotal)}</span>
+              </div>
+              <div className="flex justify-between gap-2 text-xs">
+                <span>{isCredit ? "Selisih kredit" : "Selisih online"}</span>
+                <span>
+                  + {formatCurrency(isCredit ? creditMarkup : onlineMarkup)}
+                </span>
+              </div>
+            </>
+          )}
+          <div className="flex items-start justify-between gap-2 font-bold">
+            <span>{totalLabel}</span>
+            <span className="shrink-0 text-right">
+              {formatCurrency(totalAmount)}
+            </span>
+          </div>
         </div>
-
         <div className="mt-3 space-y-1 text-xs">
           <p>Pembayaran: {displayValue(invoice.payment_method)}</p>
           <p>Pengiriman: {displayValue(invoice.ship)}</p>

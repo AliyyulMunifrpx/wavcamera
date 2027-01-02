@@ -22,6 +22,12 @@ import { useGetCustomers } from "../../../../../features/customer/hooks.js";
 
 import { normalizeApiError } from "../../../../../../lib/api/errors.js";
 import notify from "../../../../../../lib/notify.js";
+import PriceTypeField, {
+  getInitialPriceType,
+  getMarkup,
+  getPriceTypeError,
+  getPriceTypePayload,
+} from "../../../../../../components/owner/price-type-field.jsx";
 import PrimaryButton from "./../../../../../../components/primary-button";
 import CancelButton from "./../../../../../../components/cancel-button";
 
@@ -359,6 +365,9 @@ function InvoiceSummary({
   storeDiscount,
   customerDiscount,
   totalAmount,
+  cashPrice,
+  priceType,
+  markup,
 }) {
   return (
     <section className="flex min-w-0 flex-col gap-4 rounded-2xl border border-second/30 bg-primary p-4 shadow-xl shadow-second/5 sm:p-8">
@@ -424,12 +433,33 @@ function InvoiceSummary({
         <SummaryRow label="Diskon pelanggan">
           {customerDiscount > 0 ? `- ${formatCurrency(customerDiscount)}` : "—"}
         </SummaryRow>
-        <SummaryRow label="Estimasi total">
-          <span className="flex flex-col items-end gap-2">
-            <span>{formatCurrency(totalAmount)}</span>
-            {totalAmount < 0 && <Tag tone="failure">Melebihi subtotal</Tag>}
-          </span>
+        {priceType === "online" && markup > 0 && (
+          <>
+            <SummaryRow label="Harga tunai">
+              {formatCurrency(cashPrice)}
+            </SummaryRow>
+            <SummaryRow label="Selisih online">
+              + {formatCurrency(markup)}
+            </SummaryRow>
+          </>
+        )}
+        <SummaryRow
+          label={
+            priceType === "online" ? "Total harga online" : "Estimasi total"
+          }
+        >
+          {formatCurrency(totalAmount)}
         </SummaryRow>
+        {priceType === "credit" && markup > 0 && (
+          <>
+            <SummaryRow label="Selisih kredit">
+              + {formatCurrency(markup)}
+            </SummaryRow>
+            <SummaryRow label="Total harga kredit">
+              {formatCurrency(cashPrice + markup)}
+            </SummaryRow>
+          </>
+        )}
       </dl>
 
       <p className="text-xs text-second/50">
@@ -469,6 +499,8 @@ export default function EditInvoicePage() {
   const [confirmedFinalization, setConfirmedFinalization] = useState(false);
   const [termsMode, setTermsMode] = useState(TERMS_MODES.NONE);
   const [customTerms, setCustomTerms] = useState("");
+  const [priceType, setPriceType] = useState("cash");
+  const [priceValue, setPriceValue] = useState("");
   const [termsInitialized, setTermsInitialized] = useState(false);
 
   // ── Deteksi pelanggan via nomor WhatsApp ──
@@ -530,6 +562,14 @@ export default function EditInvoicePage() {
     );
     setInitialForm(initial);
     setForm(initial);
+    const type = getInitialPriceType(invoice);
+    setPriceType(type);
+    const oldMarkup = Number(
+      type === "online" ? invoice.online_markup : invoice.credit_markup,
+    );
+    setPriceValue(
+      type === "cash" ? "" : String(Number(invoice.subtotal) + oldMarkup),
+    );
   }, [invoice]);
 
   useEffect(() => {
@@ -739,6 +779,14 @@ export default function EditInvoicePage() {
       payload.terms_and_condition = desiredTerms === "" ? null : desiredTerms;
     }
 
+    const baseSubtotal = Number(invoice.subtotal);
+    const priceError = getPriceTypeError(priceType, priceValue, baseSubtotal);
+    if (priceError) {
+      notify.error(priceError);
+      return null;
+    }
+    const newMarkup = getMarkup(priceType, priceValue, baseSubtotal);
+    Object.assign(payload, getPriceTypePayload(priceType, newMarkup, invoice));
     if (Object.keys(payload).length === 0) {
       payload.payment_method = invoice.payment_method ?? null;
     }
@@ -824,6 +872,15 @@ export default function EditInvoicePage() {
       );
       router.replace(`/owner/invoices/${id}`);
     } catch (error) {
+      const body = error?.response?.data;
+      if (body?.errors === "TOTAL_BELOW_REFUNDED") {
+        notify.error(
+          "Total tidak boleh di bawah jumlah refund (" +
+            formatCurrency(body.refunded) +
+            ").",
+        );
+        return;
+      }
       const apiError = normalizeApiError(error);
       notify.error(apiError.message);
     }
@@ -953,10 +1010,12 @@ export default function EditInvoicePage() {
     form.store_discount === "" ? 0 : Number(form.store_discount);
   const customerDiscount =
     form.customer_discount === "" ? 0 : Number(form.customer_discount);
-  const totalAmount =
-    Number(invoice.subtotal) - storeDiscount - customerDiscount;
+  const subtotal = Number(invoice.subtotal);
+  const cashPrice = subtotal - storeDiscount - customerDiscount;
+  const markup = getMarkup(priceType, priceValue, subtotal);
+  const totalAmount = cashPrice + (priceType === "online" ? markup : 0);
   const discountLiveError =
-    Number.isFinite(totalAmount) && totalAmount < 0
+    Number.isFinite(cashPrice) && cashPrice < 0
       ? "Total diskon tidak boleh melebihi subtotal."
       : "";
 
@@ -1217,7 +1276,9 @@ export default function EditInvoicePage() {
               <FormField
                 label="Nama pelanggan"
                 htmlFor="customer_name"
-                description={isLocked("customer_name") ? LOCKED_HINT : undefined}
+                description={
+                  isLocked("customer_name") ? LOCKED_HINT : undefined
+                }
                 required
               >
                 <input
@@ -1240,7 +1301,9 @@ export default function EditInvoicePage() {
             <FormField
               label="Alamat pelanggan"
               htmlFor="customer_address"
-              description={isLocked("customer_address") ? LOCKED_HINT : undefined}
+              description={
+                isLocked("customer_address") ? LOCKED_HINT : undefined
+              }
               required
             >
               <textarea
@@ -1251,7 +1314,9 @@ export default function EditInvoicePage() {
                 className={`${inputClass(false, isLocked("customer_address"))} resize-y`}
                 readOnly={isLocked("customer_address")}
                 aria-describedby={
-                  isLocked("customer_address") ? "customer_address-desc" : undefined
+                  isLocked("customer_address")
+                    ? "customer_address-desc"
+                    : undefined
                 }
                 rows={3}
                 maxLength={500}
@@ -1259,8 +1324,13 @@ export default function EditInvoicePage() {
               />
             </FormField>
 
-            <FormField label="Instagram pelanggan" htmlFor="customer_instagram"
-              description={isLocked("customer_instagram") ? LOCKED_HINT : undefined}>
+            <FormField
+              label="Instagram pelanggan"
+              htmlFor="customer_instagram"
+              description={
+                isLocked("customer_instagram") ? LOCKED_HINT : undefined
+              }
+            >
               <input
                 id="customer_instagram"
                 name="customer_instagram"
@@ -1269,7 +1339,9 @@ export default function EditInvoicePage() {
                 className={inputClass(false, isLocked("customer_instagram"))}
                 readOnly={isLocked("customer_instagram")}
                 aria-describedby={
-                  isLocked("customer_instagram") ? "customer_instagram-desc" : undefined
+                  isLocked("customer_instagram")
+                    ? "customer_instagram-desc"
+                    : undefined
                 }
                 maxLength={100}
                 disabled={isSaving}
@@ -1469,6 +1541,18 @@ export default function EditInvoicePage() {
             {discountLiveError && (
               <ErrorText id="discount-desc">{discountLiveError}</ErrorText>
             )}
+            <PriceTypeField
+              type={priceType}
+              onTypeChange={(next) => {
+                setPriceType(next);
+                setPriceValue("");
+              }}
+              value={priceValue}
+              onChange={setPriceValue}
+              subtotal={subtotal}
+              error={getPriceTypeError(priceType, priceValue, subtotal)}
+              disabled={isSaving}
+            />
           </FormSection>
 
           {/* Konfirmasi final */}
@@ -1493,6 +1577,7 @@ export default function EditInvoicePage() {
         <aside className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-16 xl:-mt-4 xl:pt-4">
           <InvoiceSummary
             invoiceNumber={invoice.no_invoice}
+            cashPrice={cashPrice}
             customerName={form.customer_name}
             matchedCustomerName={matchedCustomer?.name ?? null}
             customerChoice={customerChoice}
@@ -1502,6 +1587,8 @@ export default function EditInvoicePage() {
             storeDiscount={storeDiscount}
             customerDiscount={customerDiscount}
             totalAmount={totalAmount}
+            priceType={priceType}
+            markup={markup}
           />
 
           <div className="flex flex-col gap-2">

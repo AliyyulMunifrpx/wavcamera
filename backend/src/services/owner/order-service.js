@@ -30,7 +30,9 @@ const LIST_SELECT = {
   customer_id: true,
   customer_name: true,
   whatsapp: true,
-  invoice: { select: { no_invoice: true } },
+  invoice: {
+    select: { no_invoice: true, credit_markup: true, online_markup: true },
+  },
   order_items: { select: { quantity: true, camera_modal: true } },
 };
 
@@ -59,6 +61,8 @@ const DETAIL_SELECT = {
       ship: true,
       store_discount: true,
       customer_discount: true,
+      credit_markup: true,
+      online_markup: true,
       is_final: true,
     },
   },
@@ -107,6 +111,22 @@ const buildSearch = (search) => {
   }
 
   return conditions;
+};
+
+// Harga tampil per tipe. total_amount sudah termasuk online_markup; credit_markup
+// hanya tampilan.
+const priceFields = (order, invoice) => {
+  const creditMarkup = invoice?.credit_markup ?? 0;
+  const onlineMarkup = invoice?.online_markup ?? 0;
+  const cashPrice = order.total_amount - onlineMarkup;
+
+  return {
+    credit_markup: creditMarkup,
+    online_markup: onlineMarkup,
+    cash_price: cashPrice,
+    credit_price: creditMarkup > 0 ? cashPrice + creditMarkup : null,
+    online_price: onlineMarkup > 0 ? order.total_amount : null,
+  };
 };
 
 const sumCapital = (items) =>
@@ -182,9 +202,14 @@ const getAllOrder = async (request) => {
 
       return {
         ...order,
+        ...priceFields(order, invoice),
         no_invoice: invoice?.no_invoice ?? null,
         dp_paid: isDpPaid(order),
-        remaining_amount: remainingAmount(order),
+        remaining_amount: remainingAmount({
+          ...order,
+          credit_markup: invoice?.credit_markup,
+          online_markup: invoice?.online_markup,
+        }),
         item_count: order_items.reduce((sum, item) => sum + item.quantity, 0),
         capital_total: isSale ? capital : null,
         profit: isSale ? order.total_amount - capital : null,
@@ -227,9 +252,14 @@ const getOrder = async (request) => {
     ...rest,
     subtotal: items.reduce((sum, item) => sum + item.line_total, 0),
     dp_paid: isDpPaid(order),
-    remaining_amount: remainingAmount(order),
+    remaining_amount: remainingAmount({
+      ...order,
+      credit_markup: invoice?.credit_markup,
+      online_markup: invoice?.online_markup,
+    }),
     store_discount: invoice?.store_discount ?? 0,
     customer_discount: invoice?.customer_discount ?? 0,
+    ...priceFields(order, invoice),
     capital_total: isSale ? capital : null,
     profit: isSale ? order.total_amount - capital : null,
     invoice,
@@ -280,7 +310,11 @@ const updateOrderItems = async (request) => {
             },
           },
           invoice: {
-            select: { store_discount: true, customer_discount: true },
+            select: {
+              store_discount: true,
+              customer_discount: true,
+              online_markup: true,
+            },
           },
         },
       });
@@ -357,6 +391,7 @@ const updateOrderItems = async (request) => {
         subtotal,
         order.invoice?.store_discount,
         order.invoice?.customer_discount,
+        order.invoice?.online_markup,
       );
 
       const removeIds = [

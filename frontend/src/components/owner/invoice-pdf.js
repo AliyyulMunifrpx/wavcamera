@@ -201,7 +201,10 @@ export async function downloadInvoicePdf(invoice, { logoUrl = "" } = {}) {
   let y = 0;
 
   const logo = await loadPdfImage(logoUrl);
-  console.log(`${LOG_TAG} hasil akhir:`, logo ? "logo ada" : "null (tanpa logo)");
+  console.log(
+    `${LOG_TAG} hasil akhir:`,
+    logo ? "logo ada" : "null (tanpa logo)",
+  );
 
   /* ---------- Helper gambar ---------- */
 
@@ -298,7 +301,22 @@ export async function downloadInvoicePdf(invoice, { logoUrl = "" } = {}) {
   // Order lunas dianggap DP-nya sudah diterima.
   const dpReceived = invoice.dp_paid === true || isPaid;
   const dpPaidAt = invoice.dp_paid_at ?? null;
-  const totalAmount = Number(invoice.total_amount) || 0;
+
+  // Markup online sudah termasuk total_amount, markup kredit belum.
+  const creditMarkup = isRefund ? 0 : Number(invoice.credit_markup) || 0;
+  const onlineMarkup = isRefund ? 0 : Number(invoice.online_markup) || 0;
+  const isCredit = creditMarkup > 0;
+  const isOnline = onlineMarkup > 0;
+  const invoiceTotal = Number(invoice.total_amount) || 0;
+  const cashTotal = invoiceTotal - onlineMarkup;
+  const totalAmount = invoiceTotal + creditMarkup;
+  const totalLabel = isRefund
+    ? "Total dikembalikan"
+    : isCredit
+      ? "Total harga kredit"
+      : isOnline
+        ? "Total harga online"
+        : "Total harga tunai";
 
   // Sisa setelah DP dibayar, dihitung sendiri (bukan dari remaining_amount)
   const remainingAfterDp =
@@ -684,6 +702,15 @@ export async function downloadInvoicePdf(invoice, { logoUrl = "" } = {}) {
         ["Subtotal", formatCurrency(invoice.subtotal)],
         ["Diskon toko", discountText(invoice.store_discount)],
         ["Diskon pelanggan", discountText(invoice.customer_discount)],
+        ...(isCredit || isOnline
+          ? [
+              ["Harga tunai", formatCurrency(cashTotal)],
+              [
+                isCredit ? "Selisih kredit" : "Selisih online",
+                `+ ${formatCurrency(isCredit ? creditMarkup : onlineMarkup)}`,
+              ],
+            ]
+          : []),
       ];
 
   const dpRows =
@@ -729,19 +756,19 @@ export async function downloadInvoicePdf(invoice, { logoUrl = "" } = {}) {
   doc.setFillColor(...C.accent);
   doc.rect(rightColX, totalY, 3, totalBarH, "F");
 
-  put(isRefund ? "Total dikembalikan" : "Grand Total", labelX, totalY + 6.6, {
+  put(totalLabel, labelX, totalY + 6.6, {
     size: 9,
     bold: true,
     color: C.white,
   });
-  put(formatCurrency(invoice.total_amount), valueX, totalY + 6.8, {
+  put(formatCurrency(totalAmount), valueX, totalY + 6.8, {
     size: 11,
     bold: true,
     color: C.white,
     align: "right",
   });
 
-  /* ---------- DP dan sisa pembayaran (di bawah Grand Total) ---------- */
+  /* ---------- DP dan sisa pembayaran (di bawah total) ---------- */
   const dpHighlightColor = dpReceived ? C.dark : C.accent;
 
   dpRows.forEach((row, index) => {
@@ -761,7 +788,7 @@ export async function downloadInvoicePdf(invoice, { logoUrl = "" } = {}) {
     hLine(rowY + 1.9, C.line, rightColX, contentRight);
   });
 
-  /* ---------- Ucapan di bawah Grand Total ---------- */
+  /* ---------- Ucapan di bawah total ---------- */
   const thanksY = totalY + totalBarH + dpBlockH + 6;
 
   put("Thank you for shopping", contentRight, thanksY, {

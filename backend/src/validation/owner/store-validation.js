@@ -21,7 +21,7 @@ const optionalFields = {
   address: Joi.string().trim().max(255).allow(""),
 };
 
-// Logo dan banner bukan field Joi: file-nya datang lewat multer
+// Logo, banner, dan background kartu (depan dan belakang) bukan field Joi: file-nya datang lewat multer
 export const createStoreValidation = Joi.object({
   name: name.required(),
   terms_and_condition: termsAndCondition.required(),
@@ -33,4 +33,7 @@ export const updateStoreValidation = Joi.object({
   terms_and_condition: termsAndCondition,
   ...optionalFields,
   remove_main_banner: Joi.boolean(),
+  remove_member_card_bg: Joi.boolean(),
+  remove_member_card_back_bg: Joi.boolean(),
+  member_card_theme: Joi.string().valid("light", "dark"),
 });

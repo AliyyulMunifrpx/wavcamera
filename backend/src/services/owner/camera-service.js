@@ -230,7 +230,7 @@ const getAllCamera = async (request) => {
 
   const where = { is_deleted: false };
 
-    if (req.search) {
+  if (req.search) {
     const search = req.search.trim();
 
     where.OR = [
@@ -278,33 +278,40 @@ const getAllCamera = async (request) => {
     if (req.max_stock !== undefined) where.stock.lte = req.max_stock;
   }
 
-  const [cameras, total] = await prisma.$transaction([
-    prisma.camera.findMany({
-      where,
-      select: {
-        id: true,
-        name: true,
-        price: true,
-        stock: true,
-        serial_number: true,
-        capital: true,
-        strikethrough_price: true,
-        color: true,
-        shutter_count: true,
-        images: { where: { is_primary: true }, take: 1 },
-        category: true,
-        condition: true,
-        sku: true,
-      },
-      orderBy: [{ created_at: "desc" }, { id: "asc" }],
-      skip: (req.page - 1) * PER_PAGE,
-      take: PER_PAGE,
-    }),
-    prisma.camera.count({ where }),
+  const [[cameras, total], { online, credit }] = await Promise.all([
+    prisma.$transaction([
+      prisma.camera.findMany({
+        where,
+        select: {
+          id: true,
+          name: true,
+          price: true,
+          stock: true,
+          serial_number: true,
+          capital: true,
+          strikethrough_price: true,
+          color: true,
+          shutter_count: true,
+          images: { where: { is_primary: true }, take: 1 },
+          category: true,
+          condition: true,
+          sku: true,
+        },
+        orderBy: [{ created_at: "desc" }, { id: "asc" }],
+        skip: (req.page - 1) * PER_PAGE,
+        take: PER_PAGE,
+      }),
+      prisma.camera.count({ where }),
+    ]),
+    getPricePercentages(),
   ]);
 
   return {
-    data: cameras,
+    data: cameras.map((camera) => ({
+      ...camera,
+      final_online_price: applyPercentage(camera.price, online),
+      final_credit_price: applyPercentage(camera.price, credit),
+    })),
     paging: {
       page: req.page,
       per_page: PER_PAGE,

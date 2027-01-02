@@ -105,6 +105,38 @@ function dpNote(order) {
     order.remaining_amount ?? order.total_amount - order.dp_amount;
   return `DP ${formatPrice(order.dp_amount)} · sisa ${formatPrice(remaining)}`;
 }
+/* Sama seperti invoice: markup online sudah termasuk total, markup kredit belum. */
+function priceInfo(order) {
+  const total = Number(order.total_amount) || 0;
+  const credit =
+    Number(order.credit_markup ?? order.invoice?.credit_markup) || 0;
+  const online =
+    Number(order.online_markup ?? order.invoice?.online_markup) || 0;
+
+  return {
+    label: credit > 0 ? "Kredit" : online > 0 ? "Online" : "Tunai",
+    shownTotal: total + credit,
+    cashTotal: total - online,
+    hasMarkup: credit > 0 || online > 0,
+  };
+}
+
+function PriceNote({ order }) {
+  const { label, cashTotal, hasMarkup } = priceInfo(order);
+
+  return (
+    <p className="mt-2 text-xs font-normal tabular-nums text-second/60">
+      Harga {label.toLowerCase()}
+      {hasMarkup && (
+        <>
+          <br />
+          Tunai {formatPrice(cashTotal)}
+        </>
+      )}
+    </p>
+  );
+}
+
 /* ------------------------------ Small pieces ------------------------------ */
 
 function Tag({ children, tone = "outline", icon: Icon }) {
@@ -789,7 +821,8 @@ export default function OwnerOrdersPage() {
                         </td>
 
                         <td className="whitespace-nowrap px-4 py-4 text-right text-sm font-semibold tabular-nums text-second">
-                          {formatPrice(order.total_amount)}
+                          {formatPrice(priceInfo(order).shownTotal)}
+                          <PriceNote order={order} />
                         </td>
 
                         <td className="whitespace-nowrap px-4 py-4 text-right text-sm tabular-nums text-second/70">
@@ -848,8 +881,9 @@ export default function OwnerOrdersPage() {
                         {formatNumber(order.item_count ?? 0)} barang
                       </p>
                       <p className="mt-4 text-lg font-bold tabular-nums text-second">
-                        {formatPrice(order.total_amount)}
+                        {formatPrice(priceInfo(order).shownTotal)}
                       </p>
+                      <PriceNote order={order} />
                       {dpNote(order) && (
                         <p className="mt-2 text-xs tabular-nums text-second/60">
                           {dpNote(order)}

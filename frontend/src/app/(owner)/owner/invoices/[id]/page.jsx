@@ -540,6 +540,20 @@ export default function InvoiceDetailPage() {
   const storeMapsHref = getMapsHref(invoice.store_address);
 
   const isRefund = invoice.type === "REFUND";
+  const creditMarkup = isRefund ? 0 : Number(invoice.credit_markup) || 0;
+  const onlineMarkup = isRefund ? 0 : Number(invoice.online_markup) || 0;
+  const isCredit = creditMarkup > 0;
+  const isOnline = onlineMarkup > 0;
+  const invoiceTotal = Number(invoice.total_amount) || 0;
+  const cashTotal = invoiceTotal - onlineMarkup;
+  const shownTotal = invoiceTotal + creditMarkup;
+  const totalLabel = isRefund
+    ? "Total dikembalikan"
+    : isCredit
+      ? "Total harga kredit"
+      : isOnline
+        ? "Total harga online"
+        : "Total harga tunai";
   const payment = (isRefund ? REFUND_PAYMENT_STATUS : PAYMENT_STATUS)[
     invoice.payment_status
   ] ?? {
@@ -592,7 +606,7 @@ export default function InvoiceDetailPage() {
     (Number(invoice.subtotal) || 0) + productDiscountTotal;
   const showProductDiscount = !isRefund && productDiscountTotal > 0;
 
-  const totalAmount = Number(invoice.total_amount) || 0;
+  const totalAmount = invoiceTotal;
   const refundDiscount = Math.max(
     0,
     (Number(invoice.subtotal) || 0) - totalAmount,
@@ -799,11 +813,14 @@ export default function InvoiceDetailPage() {
         <StatCard
           featured
           icon={FiFileText}
-          label={isRefund ? "Total dikembalikan" : "Total invoice"}
-          value={formatCurrency(invoice.total_amount)}
-          hint={`${items.length} jenis · ${totalQuantity} unit`}
+          label={totalLabel}
+          value={formatCurrency(shownTotal)}
+          hint={
+            isCredit || isOnline
+              ? `Harga tunai: ${formatCurrency(cashTotal)}`
+              : `${items.length} jenis · ${totalQuantity} unit`
+          }
         />
-
         <StatCard
           icon={isPaid || (isDp && dpPaid) ? FiCheckCircle : FiClock}
           label={isRefund ? "Status pengembalian" : "Status pembayaran"}
@@ -1096,12 +1113,22 @@ export default function InvoiceDetailPage() {
                   />
                 </>
               )}
+              {(isCredit || isOnline) && (
+                <>
+                  <SummaryRow
+                    label="Harga tunai"
+                    value={formatCurrency(cashTotal)}
+                  />
+                  <SummaryRow
+                    label={isCredit ? "Selisih kredit" : "Selisih online"}
+                    value={`+ ${formatCurrency(isCredit ? creditMarkup : onlineMarkup)}`}
+                  />
+                </>
+              )}
               <div className="flex items-center justify-between gap-4 pt-4">
-                <dt className="font-semibold">
-                  {isRefund ? "Total dikembalikan" : "Total invoice"}
-                </dt>
+                <dt className="font-semibold">{totalLabel}</dt>
                 <dd className="text-2xl font-bold tabular-nums">
-                  {formatCurrency(invoice.total_amount)}
+                  {formatCurrency(shownTotal)}
                 </dd>
               </div>
               {!isRefund && dpAmount !== null && (

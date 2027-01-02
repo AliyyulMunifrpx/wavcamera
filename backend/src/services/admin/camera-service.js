@@ -66,7 +66,6 @@ const DETAIL_SELECT = {
   },
   marketplaceLinks: ACTIVE_LINKS,
 };
-
 const getAllCamera = async (request) => {
   const req = validate(adminGetAllCameraValidation, request);
 
@@ -81,19 +80,26 @@ const getAllCamera = async (request) => {
   }
   if (req.category_id) where.category_id = req.category_id;
 
-  const [cameras, total] = await prisma.$transaction([
-    prisma.camera.findMany({
-      where,
-      select: LIST_SELECT,
-      orderBy: [{ created_at: "desc" }, { id: "asc" }],
-      skip: (req.page - 1) * PER_PAGE,
-      take: PER_PAGE,
-    }),
-    prisma.camera.count({ where }),
+  const [[cameras, total], { online, credit }] = await Promise.all([
+    prisma.$transaction([
+      prisma.camera.findMany({
+        where,
+        select: LIST_SELECT,
+        orderBy: [{ created_at: "desc" }, { id: "asc" }],
+        skip: (req.page - 1) * PER_PAGE,
+        take: PER_PAGE,
+      }),
+      prisma.camera.count({ where }),
+    ]),
+    getPricePercentages(),
   ]);
 
   return {
-    data: cameras,
+    data: cameras.map((camera) => ({
+      ...camera,
+      final_online_price: applyPercentage(camera.price, online),
+      final_credit_price: applyPercentage(camera.price, credit),
+    })),
     paging: {
       page: req.page,
       per_page: PER_PAGE,

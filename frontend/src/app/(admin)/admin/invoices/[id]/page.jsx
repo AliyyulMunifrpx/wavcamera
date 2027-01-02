@@ -988,6 +988,18 @@ export default function InvoiceDetailPage() {
     (Number(invoice.store_discount) || 0) +
     (Number(invoice.customer_discount) || 0);
 
+  const creditMarkup = Number(invoice.credit_markup) || 0;
+  const onlineMarkup = Number(invoice.online_markup) || 0;
+  const isCredit = creditMarkup > 0;
+  const isOnline = onlineMarkup > 0;
+  const invoiceTotal = Number(invoice.total_amount) || 0;
+  const cashTotal = invoiceTotal - onlineMarkup;
+  const shownTotal = invoiceTotal + creditMarkup;
+  const totalLabel = isCredit
+    ? "Total harga kredit"
+    : isOnline
+      ? "Total harga online"
+      : "Total harga tunai";
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-screen-xl flex-col gap-8 bg-primary pb-16">
       {/* ============ Header ============ */}
@@ -1181,9 +1193,13 @@ export default function InvoiceDetailPage() {
         <StatCard
           featured
           icon={FiFileText}
-          label="Total invoice"
-          value={formatCurrency(invoice.total_amount)}
-          hint={`${items.length} jenis · ${totalQuantity} unit`}
+          label={totalLabel}
+          value={formatCurrency(shownTotal)}
+          hint={
+            isCredit || isOnline
+              ? `Harga tunai: ${formatCurrency(cashTotal)}`
+              : `${items.length} jenis · ${totalQuantity} unit`
+          }
         />
 
         <StatCard
@@ -1448,10 +1464,22 @@ export default function InvoiceDetailPage() {
                 label="Diskon pelanggan"
                 value={discountText(invoice.customer_discount)}
               />
+              {(isCredit || isOnline) && (
+                <>
+                  <SummaryRow
+                    label="Harga tunai"
+                    value={formatCurrency(cashTotal)}
+                  />
+                  <SummaryRow
+                    label={isCredit ? "Selisih kredit" : "Selisih online"}
+                    value={`+ ${formatCurrency(isCredit ? creditMarkup : onlineMarkup)}`}
+                  />
+                </>
+              )}
               <div className="flex items-center justify-between gap-4 pt-4">
-                <dt className="font-semibold">Total invoice</dt>
+                <dt className="font-semibold">{totalLabel}</dt>
                 <dd className="text-2xl font-bold tabular-nums">
-                  {formatCurrency(invoice.total_amount)}
+                  {formatCurrency(shownTotal)}
                 </dd>
               </div>
               {dpAmount !== null && (
@@ -1483,7 +1511,7 @@ export default function InvoiceDetailPage() {
               currentStatus={orderPayment.status}
               currentPaidAt={orderPayment.paidAt}
               currentDpAmount={orderPayment.dpAmount}
-              totalAmount={Number(invoice.total_amount) || 0}
+              totalAmount={invoiceTotal}
               onUpdated={() => refetch()}
             />
           )}

@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
 
+import sharp from "sharp";
+
 import {
   R2_BUCKET,
   R2_PUBLIC_URL,
@@ -27,13 +29,25 @@ const STORE_SELECT = {
   map_url: true,
   address: true,
   main_banner_url: true,
+  member_card_bg_url: true,
+  member_card_back_bg_url: true,
+  member_card_theme: true,
   terms_and_condition: true,
 };
 
 const IMAGE_OPTIONS = {
   logo: { width: 512, height: 512, quality: 82, fit: "inside" },
   banner: { width: 3000, height: 1000, quality: 82, fit: "inside" },
+  card: { width: 1010, height: 1600, quality: 85, fit: "inside" },
+  card_back: { width: 1010, height: 1600, quality: 85, fit: "inside" },
 };
+
+const IMAGE_KINDS = ["logo", "banner", "card", "card_back"];
+const CARD_KINDS = ["card", "card_back"];
+const CARD_RATIO = 54 / 85.6;
+const CARD_RATIO_TOLERANCE = 0.02;
+const CARD_MIN_HEIGHT = 800;
+const CARD_FORMATS = ["jpeg", "png", "webp"];
 
 const OPTIONAL_TEXT_FIELDS = [
   "instagram",
@@ -48,7 +62,44 @@ const emptyToNull = (value) => (value === "" ? null : value);
 
 const isStorageConfigured = () => Boolean(R2_BUCKET && R2_PUBLIC_URL);
 
+// Posisi teks kartu tetap, jadi background harus berasio kartu (portrait).
+// Orientasi EXIF 5-8 menukar lebar dan tinggi, sama seperti .rotate() di processImage.
+const checkCardImage = async (file) => {
+  let metadata;
+
+  try {
+    metadata = await sharp(file.buffer, {
+      failOn: "error",
+      limitInputPixels: 20_000_000,
+    }).metadata();
+  } catch {
+    throw new ResponseError(400, "INVALID_IMAGE");
+  }
+
+  if (!CARD_FORMATS.includes(metadata.format)) {
+    throw new ResponseError(400, "INVALID_IMAGE_FORMAT");
+  }
+
+  const swapped = metadata.orientation >= 5;
+  const width = swapped ? metadata.height : metadata.width;
+  const height = swapped ? metadata.width : metadata.height;
+
+  if (!width || !height) {
+    throw new ResponseError(400, "INVALID_IMAGE");
+  }
+
+  if (Math.abs(width / height / CARD_RATIO - 1) > CARD_RATIO_TOLERANCE) {
+    throw new ResponseError(400, "INVALID_CARD_RATIO");
+  }
+
+  if (height < CARD_MIN_HEIGHT) {
+    throw new ResponseError(400, "CARD_IMAGE_TOO_SMALL");
+  }
+};
+
 const processStoreImage = async (file, kind) => {
+  if (CARD_KINDS.includes(kind)) await checkCardImage(file);
+
   try {
     return await processImage(file.buffer, IMAGE_OPTIONS[kind]);
   } catch (error) {
@@ -60,10 +111,19 @@ const processStoreImage = async (file, kind) => {
 };
 
 // Semua gambar diproses di memory dulu: gagal di sini = belum ada yang ter-upload
-const processImages = async ({ logoFile, bannerFile }) => ({
+const processImages = async ({
+  logoFile,
+  bannerFile,
+  cardFile,
+  cardBackFile,
+}) => ({
   logo: logoFile ? await processStoreImage(logoFile, "logo") : undefined,
   banner: bannerFile
     ? await processStoreImage(bannerFile, "banner")
+    : undefined,
+  card: cardFile ? await processStoreImage(cardFile, "card") : undefined,
+  card_back: cardBackFile
+    ? await processStoreImage(cardBackFile, "card_back")
     : undefined,
 });
 
@@ -101,7 +161,7 @@ const uploadImages = async (storeId, buffers) => {
   const result = { paths: [] };
 
   try {
-    for (const kind of ["logo", "banner"]) {
+    for (const kind of IMAGE_KINDS) {
       if (!buffers[kind]) continue;
 
       const file = await uploadStoreImage(storeId, kind, buffers[kind]);
@@ -216,6 +276,8 @@ const updateStore = async (request) => {
   const { body = {}, files = {} } = request;
   const logoFile = files.logo?.[0];
   const bannerFile = files.main_banner?.[0];
+  const cardFile = files.member_card_bg?.[0];
+  const cardBackFile = files.member_card_back_bg?.[0];
 
   if (!isStorageConfigured()) {
     throw new ResponseError(500, "STORE_BUCKET_NOT_CONFIGURED");
@@ -223,19 +285,39 @@ const updateStore = async (request) => {
 
   const req = validate(updateStoreValidation, { ...body });
   const removeBanner = req.remove_main_banner === true;
+  const removeCard = req.remove_member_card_bg === true;
+  const removeCardBack = req.remove_member_card_back_bg === true;
 
   if (removeBanner && bannerFile) {
     throw new ResponseError(400, "BANNER_CONFLICT");
+  }
+
+  if (removeCard && cardFile) {
+    throw new ResponseError(400, "CARD_CONFLICT");
+  }
+
+  if (removeCardBack && cardBackFile) {
+    throw new ResponseError(400, "CARD_BACK_CONFLICT");
   }
 
   // Minimal satu hal berubah. remove_main_banner=false bukan perubahan
   const hasTextChange = [
     "name",
     "terms_and_condition",
+    "member_card_theme",
     ...OPTIONAL_TEXT_FIELDS,
   ].some((field) => req[field] !== undefined);
 
-  if (!hasTextChange && !logoFile && !bannerFile && !removeBanner) {
+  if (
+    !hasTextChange &&
+    !logoFile &&
+    !bannerFile &&
+    !cardFile &&
+    !cardBackFile &&
+    !removeBanner &&
+    !removeCard &&
+    !removeCardBack
+  ) {
     throw new ResponseError(400, "NOTHING_TO_UPDATE");
   }
 
@@ -254,16 +336,30 @@ const updateStore = async (request) => {
   if (req.terms_and_condition !== undefined) {
     data.terms_and_condition = req.terms_and_condition;
   }
+  if (req.member_card_theme !== undefined) {
+    data.member_card_theme = req.member_card_theme;
+  }
   for (const field of OPTIONAL_TEXT_FIELDS) {
     if (req[field] !== undefined) data[field] = emptyToNull(req[field]);
   }
   if (removeBanner) data.main_banner_url = null;
+  if (removeCard) data.member_card_bg_url = null;
+  if (removeCardBack) data.member_card_back_bg_url = null;
 
-  const buffers = await processImages({ logoFile, bannerFile });
+  const buffers = await processImages({
+    logoFile,
+    bannerFile,
+    cardFile,
+    cardBackFile,
+  });
   const uploaded = await uploadImages(store.id, buffers);
 
   if (uploaded.logo) data.logo_url = uploaded.logo.url;
   if (uploaded.banner) data.main_banner_url = uploaded.banner.url;
+  if (uploaded.card) data.member_card_bg_url = uploaded.card.url;
+  if (uploaded.card_back) {
+    data.member_card_back_bg_url = uploaded.card_back.url;
+  }
 
   let outcome;
   try {
@@ -272,7 +368,7 @@ const updateStore = async (request) => {
         // Kunci baris (khusus PostgreSQL). Edit bersamaan jadi antre, dan URL
         // lama dibaca setelah kunci, jadi nggak ada file yang terlewat.
         const locked = await tx.$queryRaw`
-          SELECT logo_url, main_banner_url FROM "Store" WHERE id = ${store.id} FOR NO KEY UPDATE
+          SELECT logo_url, main_banner_url, member_card_bg_url, member_card_back_bg_url FROM "Store" WHERE id = ${store.id} FOR NO KEY UPDATE
         `;
 
         if (locked.length === 0) {
@@ -303,6 +399,14 @@ const updateStore = async (request) => {
   }
   if (uploaded.banner || removeBanner) {
     stalePaths.push(getStoragePath(store.id, outcome.old.main_banner_url));
+  }
+  if (uploaded.card || removeCard) {
+    stalePaths.push(getStoragePath(store.id, outcome.old.member_card_bg_url));
+  }
+  if (uploaded.card_back || removeCardBack) {
+    stalePaths.push(
+      getStoragePath(store.id, outcome.old.member_card_back_bg_url),
+    );
   }
   await removeFiles(stalePaths.filter(Boolean));
 

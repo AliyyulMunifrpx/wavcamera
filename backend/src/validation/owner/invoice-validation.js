@@ -35,6 +35,8 @@ export const createInvoiceValidation = Joi.object({
   ship: nullableText(100),
   store_discount: money.allow(null),
   customer_discount: money.allow(null),
+  credit_markup: money.allow(null),
+  online_markup: money.allow(null),
   dp_amount: Joi.number().integer().min(1).max(2147483647),
   terms_and_condition: nullableText(TERMS_MAX),
   is_final: Joi.boolean(),
@@ -66,6 +68,8 @@ const EDITABLE_FIELDS = [
   "customer_instagram",
   "store_discount",
   "customer_discount",
+  "credit_markup",
+  "online_markup",
   "terms_and_condition",
 ];
 
@@ -83,6 +87,8 @@ export const updateInvoiceValidation = Joi.object({
   customer_instagram: nullableText(100),
   store_discount: money.allow(null),
   customer_discount: money.allow(null),
+  credit_markup: money.allow(null),
+  online_markup: money.allow(null),
   terms_and_condition: nullableText(TERMS_MAX),
 }).or(...EDITABLE_FIELDS);
 

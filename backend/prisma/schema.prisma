@@ -203,6 +203,9 @@ model Store {
   map_url                    String?
   main_banner_url            String?
   terms_and_condition        String  @db.Text
+  member_card_bg_url         String?
+  member_card_theme          String  @default("light")
+  member_card_back_bg_url    String?
   // false = absen boleh dari mana saja (saklar darurat kalau IP toko berubah)
   attendance_require_network Boolean @default(true)
 }
@@ -287,6 +290,7 @@ model Invoice {
   customer_address    String   @db.Text
   customer_whatsapp   String
   customer_instagram  String?
+  online_markup       Int      @default(0)
   total_amount        Int
   order_id            String   @unique
   store_discount      Int?
@@ -294,6 +298,7 @@ model Invoice {
   is_final            Boolean  @default(false)
   order               Order    @relation(fields: [order_id], references: [id], onDelete: Cascade)
   terms_and_condition String?
+  credit_markup       Int      @default(0)
 
   @@index([created_at])
 }

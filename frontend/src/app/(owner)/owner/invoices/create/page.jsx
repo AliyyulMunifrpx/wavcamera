@@ -14,7 +14,10 @@ import {
   FiSearch,
   FiTrash2,
 } from "react-icons/fi";
-
+import PriceTypeField, {
+  getMarkup,
+  getPriceTypeError,
+} from "../../../../../components/owner/price-type-field.jsx";
 import { useCreateInvoice } from "../../../../features/invoices/hooks.js";
 import { useGetCameras } from "../../../../features/cameras/hooks.js";
 import { useGetTerms } from "../../../../features/terms/hooks.js";
@@ -96,6 +99,7 @@ const FIELD_ORDER = [
   "discount",
   "dp_amount",
   "custom_terms",
+  "price_value",
 ];
 const CUSTOMER_CHOICE = {
   EXISTING: "existing",
@@ -372,23 +376,27 @@ function SummaryRow({ label, children }) {
     </div>
   );
 }
-
 function InvoiceSummary({
   customerName,
   matchedCustomerName,
   itemCount,
   isFinal,
+  cashPrice,
   subtotal,
   productDiscount,
   customerChoice,
   storeDiscount,
   customerDiscount,
   totalAmount,
+  priceType,
+  markup,
   isDp,
   dpAmount,
   dpPaid,
 }) {
   const dpValid = dpAmount > 0 && dpAmount < totalAmount;
+  const isOnline = priceType === "online" && markup > 0;
+  const isCredit = priceType === "credit" && markup > 0;
 
   return (
     <section className="flex min-w-0 flex-col gap-4 rounded-2xl border border-second/30 bg-primary p-4 shadow-xl shadow-second/5 sm:p-8">
@@ -409,24 +417,15 @@ function InvoiceSummary({
 
           {matchedCustomerName && (
             <p className="mt-2 line-clamp-1 break-words text-xs text-second/60">
-              {customerChoice === CUSTOMER_CHOICE.EXISTING ? (
-                <>
-                  Tertaut ke pelanggan lama:{" "}
-                  <span className="font-semibold text-second4">
-                    {matchedCustomerName}
-                  </span>
-                </>
-              ) : (
-                <>
-                  Tertaut ke pelanggan lama{" "}
-                  <span className="font-semibold text-second4">
-                    {matchedCustomerName}
-                  </span>{" "}
-                  (data baru)
-                </>
-              )}
+              {customerChoice === CUSTOMER_CHOICE.EXISTING
+                ? "Tertaut ke pelanggan lama: "
+                : "Data baru, tertaut ke: "}
+              <span className="font-semibold text-second4">
+                {matchedCustomerName}
+              </span>
             </p>
           )}
+
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <Tag>{itemCount} item</Tag>
             {isFinal ? <Tag tone="grad">Final</Tag> : <Tag>Draft</Tag>}
@@ -455,12 +454,44 @@ function InvoiceSummary({
         <SummaryRow label="Diskon pelanggan">
           {customerDiscount > 0 ? `- ${formatCurrency(customerDiscount)}` : "—"}
         </SummaryRow>
-        <SummaryRow label="Estimasi total">
+
+        {isOnline && (
+          <>
+            <SummaryRow label="Harga tunai">
+              {formatCurrency(cashPrice)}
+            </SummaryRow>
+            <SummaryRow label="Selisih online">
+              + {formatCurrency(markup)}
+            </SummaryRow>
+          </>
+        )}
+
+        <SummaryRow
+          label={
+            isOnline
+              ? "Total harga online"
+              : isCredit
+                ? "Total harga bukan kredit"
+                : "Estimasi total"
+          }
+        >
           <span className="flex flex-col items-end gap-2">
             <span>{formatCurrency(totalAmount)}</span>
             {totalAmount < 0 && <Tag tone="failure">Melebihi subtotal</Tag>}
           </span>
         </SummaryRow>
+
+        {isCredit && (
+          <>
+            <SummaryRow label="Selisih kredit">
+              + {formatCurrency(markup)}
+            </SummaryRow>
+            <SummaryRow label="Total harga kredit">
+              {formatCurrency(cashPrice + markup)}
+            </SummaryRow>
+          </>
+        )}
+
         {isDp && (
           <>
             <SummaryRow label={dpPaid ? "DP diterima" : "DP (belum dibayar)"}>
@@ -493,7 +524,9 @@ export default function CreateInvoicePage() {
   const createMutation = useCreateInvoice();
   const formRef = useRef(null);
   const itemsRef = useRef(null);
-
+  const [priceType, setPriceType] = useState("cash");
+  // null = belum diedit, ikut harga dari kamera
+  const [priceInput, setPriceInput] = useState(null);
   const [form, setForm] = useState(INITIAL_FORM);
   const [errors, setErrors] = useState({});
   const [selectedItems, setSelectedItems] = useState([]);
@@ -691,14 +724,35 @@ export default function CreateInvoicePage() {
     form.store_discount === "" ? 0 : Number(form.store_discount);
   const customerDiscount =
     form.customer_discount === "" ? 0 : Number(form.customer_discount);
-  const totalAmount = subtotal - storeDiscount - customerDiscount;
+  const priceKey =
+    priceType === "online" ? "final_online_price" : "final_credit_price";
+  const hasAllPrices =
+    selectedItems.length > 0 &&
+    selectedItems.every((item) => Number(item.camera[priceKey]) > 0);
+  const defaultPrice = hasAllPrices
+    ? String(
+        Math.round(
+          selectedItems.reduce(
+            (total, item) =>
+              total + Number(item.camera[priceKey]) * item.quantity,
+            0,
+          ),
+        ),
+      )
+    : "";
+
+  const priceValue = priceInput ?? defaultPrice;
+  const cashPrice = subtotal - storeDiscount - customerDiscount;
+  const markup = getMarkup(priceType, priceValue, subtotal);
+  // Selisih online masuk total, selisih kredit tidak.
+  const totalAmount = cashPrice + (priceType === "online" ? markup : 0);
   const dpAmount = form.dp_amount === "" ? 0 : Number(form.dp_amount);
 
   const selectedIds = new Set(selectedItems.map((item) => item.camera.id));
   const isCustomTooLong = customTerms.length > TERMS_MAX_LENGTH;
 
   const discountLiveError =
-    totalAmount < 0 ? "Total diskon tidak boleh melebihi subtotal." : "";
+    cashPrice < 0 ? "Total diskon tidak boleh melebihi subtotal." : "";
 
   const errorOf = (name) =>
     name === "discount" ? errors.discount || discountLiveError : errors[name];
@@ -847,10 +901,11 @@ export default function CreateInvoicePage() {
       found.items = "Ada kamera dengan harga yang tidak valid.";
     }
 
-    if (totalAmount < 0) {
+    if (cashPrice < 0) {
       found.discount = "Total diskon tidak boleh melebihi subtotal.";
     }
-
+    const priceError = getPriceTypeError(priceType, priceValue, subtotal);
+    if (priceError) found.price_value = priceError;
     if (form.is_dp) {
       if (!Number.isInteger(dpAmount) || dpAmount < 1) {
         found.dp_amount = "Nominal DP wajib diisi dan minimal Rp1.";
@@ -919,7 +974,10 @@ export default function CreateInvoicePage() {
     if (form.customer_discount !== "") {
       payload.customer_discount = Number(form.customer_discount);
     }
-
+    if (markup > 0) {
+      payload[priceType === "online" ? "online_markup" : "credit_markup"] =
+        markup;
+    }
     if (form.is_dp) {
       payload.dp_amount = dpAmount;
       payload.dp_paid = form.dp_paid;
@@ -959,7 +1017,10 @@ export default function CreateInvoicePage() {
         formRef.current?.elements?.namedItem("dp_amount")?.focus();
         return;
       }
-
+      if (body?.errors === "PRICE_TYPE_CONFLICT") {
+        notify.error("Pilih salah satu saja: tunai, online, atau kredit.");
+        return;
+      }
       const apiError = normalizeApiError(error);
       notify.error(apiError.message);
     }
@@ -1187,7 +1248,9 @@ export default function CreateInvoicePage() {
                 htmlFor="customer_name"
                 required
                 error={errorOf("customer_name")}
-                description={isLocked("customer_name") ? LOCKED_HINT : undefined}
+                description={
+                  isLocked("customer_name") ? LOCKED_HINT : undefined
+                }
               >
                 <input
                   id="customer_name"
@@ -1215,7 +1278,9 @@ export default function CreateInvoicePage() {
               htmlFor="customer_address"
               required
               error={errorOf("customer_address")}
-              description={isLocked("customer_address") ? LOCKED_HINT : undefined}
+              description={
+                isLocked("customer_address") ? LOCKED_HINT : undefined
+              }
             >
               <textarea
                 id="customer_address"
@@ -1664,7 +1729,22 @@ export default function CreateInvoicePage() {
             {discountError && (
               <ErrorText id="discount-desc">{discountError}</ErrorText>
             )}
-
+            <PriceTypeField
+              type={priceType}
+              onTypeChange={(next) => {
+                setPriceType(next);
+                setPriceInput(null);
+                clearError("price_value");
+              }}
+              value={priceValue}
+              onChange={(digits) => {
+                setPriceInput(digits);
+                clearError("price_value");
+              }}
+              subtotal={subtotal}
+              error={errors.price_value}
+              disabled={isSubmitting}
+            />
             <ToggleCard
               name="is_dp"
               checked={form.is_dp}
@@ -1755,6 +1835,9 @@ export default function CreateInvoicePage() {
             isDp={form.is_dp}
             dpAmount={dpAmount}
             dpPaid={form.dp_paid}
+            cashPrice={cashPrice}
+            priceType={priceType}
+            markup={markup}
           />
           <div className="flex flex-col gap-2">
             <PrimaryButton

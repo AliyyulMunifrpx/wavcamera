@@ -52,5 +52,7 @@ export const uploadStoreImages = () =>
     upload.fields([
       { name: "logo", maxCount: 1 },
       { name: "main_banner", maxCount: 1 },
+      { name: "member_card_bg", maxCount: 1 },
+      { name: "member_card_back_bg", maxCount: 1 },
     ]),
   );

@@ -10,12 +10,17 @@ import {
 import { validate } from "../validation/validation.js";
 import {
   INVOICE_INCLUDE,
+  assertSinglePriceType,
   blankToNull,
   calculateTotal,
   createOrderWithInvoice,
   toMoney,
 } from "./order-invoice.js";
-import { assertTotalCoversDp, isDpPaid } from "./payment-status.js";
+import {
+  assertTotalCoversDp,
+  invoicePrice,
+  isDpPaid,
+} from "./payment-status.js";
 
 const PER_PAGE = 20;
 const WIB = "+07:00";
@@ -58,6 +63,8 @@ export const createInvoiceOps = ({ toResponse, withCost }) => {
         ship: blankToNull(req.ship),
         store_discount: req.store_discount,
         customer_discount: req.customer_discount,
+        credit_markup: req.credit_markup,
+        online_markup: req.online_markup,
         terms_and_condition: req.terms_and_condition,
         is_final: req.is_final ?? false,
         dp_amount: req.dp_amount,
@@ -210,6 +217,8 @@ export const createInvoiceOps = ({ toResponse, withCost }) => {
             is_final: true,
             store_discount: true,
             customer_discount: true,
+            credit_markup: true,
+            online_markup: true,
             order_id: true,
           },
         });
@@ -244,15 +253,48 @@ export const createInvoiceOps = ({ toResponse, withCost }) => {
           data.customer_discount = customerDiscount;
         }
 
+        let creditMarkup = invoice.credit_markup;
+
+        if (req.credit_markup !== undefined) {
+          creditMarkup = toMoney(req.credit_markup) ?? 0;
+          data.credit_markup = creditMarkup;
+        }
+
+        let onlineMarkup = invoice.online_markup;
+
+        if (req.online_markup !== undefined) {
+          onlineMarkup = toMoney(req.online_markup) ?? 0;
+          data.online_markup = onlineMarkup;
+        }
+
+        if (
+          req.credit_markup !== undefined ||
+          req.online_markup !== undefined
+        ) {
+          assertSinglePriceType(creditMarkup, onlineMarkup);
+        }
+
         const subtotal = sum(
           order.order_items,
           (i) => i.camera_price * i.quantity,
         );
-        const total = calculateTotal(subtotal, storeDiscount, customerDiscount);
+        const total = calculateTotal(
+          subtotal,
+          storeDiscount,
+          customerDiscount,
+          onlineMarkup,
+        );
+
+        assertTotalCoversDp(
+          order,
+          invoicePrice({
+            total_amount: total,
+            credit_markup: creditMarkup,
+            online_markup: onlineMarkup,
+          }),
+        );
 
         if (total !== order.total_amount) {
-          assertTotalCoversDp(order, total);
-
           const refunds = await tx.order.findMany({
             where: { refund_of_id: invoice.order_id },
             select: { total_amount: true },

@@ -41,6 +41,7 @@ import { HiOutlineUserCircle } from "react-icons/hi";
 import { LuUserRoundCheck } from "react-icons/lu";
 import { TbReportSearch } from "react-icons/tb";
 import { FaCashRegister } from "react-icons/fa";
+import { IoIdCard } from "react-icons/io5";
 
 /*
   Urutan menu mengikuti frekuensi pemakaian dan alur kerja:
@@ -67,6 +68,12 @@ const navigation = [
     label: "Pelanggan",
     href: "/owner/customers",
     icon: FiUsers,
+    group: "Penjualan",
+  },
+  {
+    label: "Membership",
+    href: "/owner/membership",
+    icon: IoIdCard,
     group: "Penjualan",
   },
   {
